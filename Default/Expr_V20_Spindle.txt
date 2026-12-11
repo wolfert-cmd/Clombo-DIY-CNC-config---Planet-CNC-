@@ -1,0 +1,559 @@
+#OnInit
+; ============================================================
+; Expr_V20_Spindle.txt  (Version 4) - Siemens V20 per Modbus RTU
+; Ablegen im Profil-Hauptordner von TNG.
+; In Kommentaren kein Rautezeichen verwenden.
+;
+; Neu gegenueber Version 3:
+;   - Timeouts 30 s (Hochlauf) und 60 s (Auslauf), Abbruch per M-Skript
+;   - nur noch 2 Meldungen im MDI (Start und Drehzahl erreicht), alles englisch
+;   - Kommunikationsstatus im State-Fenster (NO COMM), Wiederholversuch alle 2 s
+;   - V20-Fehlernummer, automatisches Quittieren von F72 bei stehender Spindel
+;   - ein gemeinsamer Statustext _vfd_state_txt fuer das State-Fenster
+;   - Variante A (blockierendes Warten) entfernt
+; ============================================================
+
+; ---------- Konfiguration Kommunikation ----------
+port       = "COM7";   ; COM-Nummer des USB-RS485-Adapters
+baudrate   = 9600;     ; muss zu P2010 passen (6 = 9600)
+bits       = 8;
+parity     = 2;        ; 0 = keine, 1 = ungerade, 2 = gerade
+stopbits   = 1;
+flowctl    = 0;
+slave      = 1;        ; Modbus-Adresse, P2021
+rd_timeout = 100;      ; Wartezeit auf die V20-Antwort in ms
+dbg        = 0;        ; 1 = gesendete und empfangene Bytes zeigen
+comm_fail_max = 3;     ; so viele Fehlversuche hintereinander bedeuten NO COMM
+retry_cycles  = 24;    ; bei NO COMM nur alle 24 Loops (ca. 2 s) neu versuchen
+
+; ---------- Konfiguration Spindel ----------
+rpm_max    = 24000;    ; Drehzahl bei P2000 (400 Hz, 2-polig)
+hsw_full   = 16384;    ; 0x4000 = 100 Prozent von P2000
+hb_cycles  = 6;        ; Auffrischen alle 6 Loops (ca. 0,5 s)
+
+; ---------- Konfiguration At-Speed / Stillstand ----------
+at_enable  = 1;        ; 1 = M3/M4/M5 warten auf V20, 0 = kein Warten
+at_timeout = 30000;    ; max. Wartezeit auf Solldrehzahl in ms (Spindel braucht ca. 20 s)
+stop_timeout = 60000;  ; max. Wartezeit bis Stillstand in ms (Spindel braucht ca. 45 s)
+at_tol_pct = 2;        ; Toleranz in Prozent der Solldrehzahl
+at_tol_rpm = 300;      ; mindestens diese Toleranz in 1/min
+at_stable  = 2;        ; so oft hintereinander muss die Drehzahl passen
+stop_rpm   = 200;      ; unter dieser Drehzahl gilt die Spindel als still
+
+; ---------- Konfiguration Fehler ----------
+ack_max    = 3;        ; so oft wird F72 automatisch quittiert, dann gibt es einen Fehler
+
+; ---------- Konfiguration Leistung / Lastanzeige ----------
+load_enable = 1;       ; 1 = Ist-Drehzahl und Leistung zyklisch abfragen
+load_cycles = 6;       ; Leistung alle 6 Aufrufe der Ueberwachung lesen
+load_mode   = 1;       ; 1 = Scheinleistung aus Strom und Ausgangsspannung, 0 = Wellenleistung r0032
+pwr_nom     = 5.5;     ; Leistung die 100 Prozent entspricht in kW (Nennleistung des V20)
+bar_len     = 16;      ; Laenge des Textbalkens (nur fuer die Testfunktion)
+
+; ---------- Konfiguration Ueberwachung ----------
+mon_cycles  = 2;       ; Istwert alle 2 Loops lesen
+
+; ---------- Konfiguration Anzeige ----------
+wcs_first   = 1;       ; Wert von _coordsys bei G54 (falls G55 als G54 angezeigt wird: auf 2 setzen, falls G54 als G53: auf 0)
+
+; ---------- Zustand (global) ----------
+_vfd_cmd      = 0;     ; 0 = Stop, 1 = rechts (M3), 2 = links (M4)
+_vfd_stw      = -1;
+_vfd_hsw      = -1;
+_vfd_tick     = 0;
+_vfd_hold     = 0;
+_vfd_open     = 0;
+_vfd_ok       = 0;
+_vfd_comm     = 1;     ; 1 = Kommunikation ok, 0 = verloren
+_vfd_cfail    = 0;
+_vfd_pcount   = 0;
+_vfd_wait_mode = 0;
+_vfd_wait_t0  = 0;
+_vfd_wait_to  = 0;
+_vfd_stable   = 0;
+_vfd_zsw      = 0;
+_vfd_hiw      = 0;
+_vfd_rpm_act  = 0;     ; aktuelle Drehzahl laut V20 in 1/min
+_vfd_rpm_set  = 0;     ; an den V20 gesendete Solldrehzahl in 1/min (inkl. Override)
+_vfd_fault    = 0;
+_vfd_fcode    = 0;     ; Fehlernummer des V20 (z. B. 72 fuer F72)
+_vfd_ack_n    = 0;
+_vfd_acking   = 0;
+_vfd_fprint   = 0;
+_vfd_err      = 0;     ; 1 = Drehzahl nicht erreicht, 2 = nicht gestoppt
+_vfd_state_txt = 'Ready';
+_vfd_lcount   = 0;
+_vfd_pwr_kw   = 0;     ; aktuelle Leistung in kW (je nach load_mode)
+_vfd_pwr_w    = 0;     ; aktuelle Leistung in W
+_vfd_wcs_txt  = 'G54'; ; aktives Koordinatensystem als Text
+_vfd_pwr_mech_kw = 0;  ; Wellenleistung r0032 in kW
+_vfd_cur_a    = 0;     ; Motorstrom in A
+_vfd_volt     = 0;     ; Ausgangsspannung in V
+_vfd_load_pct = 0;     ; Last in Prozent von pwr_nom
+_vfd_ready    = 1;     ; 0 = warten, 1 = fertig, negativ = Fehler (-1 Zeit, -2 Kommunikation, -3 Not-Halt, -4 Umrichterfehler)
+_vfd_mcount   = 0;
+_vfd_mfail    = 0;
+
+exec('#VFD_Open');
+
+
+#OnShutdown
+exec(0, '#VFD_Cmd');
+serial_close(port);
+
+
+#OnEStop
+; Software-Stop der Spindel. Der Hardware-Not-Halt muss den V20 unabhaengig davon abschalten.
+exec(0, '#VFD_Cmd');
+
+
+#Loop
+; wird alle 83 ms aufgerufen
+exec('#VFD_Update');
+exec('#VFD_Monitor');
+exec('#VFD_State');
+
+
+#VFD_Open
+; stiller Verbindungsversuch, Fehler werden ueber NO COMM sichtbar
+serial_close(port);
+.rc = serial_open(port, baudrate, bits, parity, stopbits, flowctl);
+if(.rc == 0, _vfd_open = 1, _vfd_open = 0);
+return(.rc);
+
+
+#VFD_Comm
+; Verbucht ein Telegramm: Argument 1 = 1 erfolgreich, 0 fehlgeschlagen
+; Meldet im MDI nur den Wechsel zwischen ok und verloren
+if(.arg1, _vfd_cfail = 0, _vfd_cfail = _vfd_cfail + 1);
+.new = 1;
+if(_vfd_cfail >= comm_fail_max, .new = 0);
+if(.new == 0, if(_vfd_comm == 1, print('V20: communication lost')));
+if(.new == 1, if(_vfd_comm == 0, print('V20: communication restored')));
+_vfd_comm = .new;
+
+
+#VFD_Cmd
+; Aufruf aus M3/M4/M5: exec(1, VFD_Cmd) = rechts, 2 = links, 0 = Stop
+_vfd_cmd  = .arg1;
+_vfd_tick = 999;
+_vfd_hold = 0;
+exec('#VFD_Update');
+
+
+#VFD_Update
+; Zyklische Pruefung: sendet nur bei Aenderung oder als Heartbeat
+if(_vfd_hold > 0, exec(_vfd_hold = _vfd_hold - 1, return()));
+
+.cmd = _vfd_cmd;
+if(_hw_estop, .cmd = 0);
+
+; Override beruecksichtigen (_ovrd_spindle ist ein Faktor, 1.0 = kein Override)
+.ovr = 1;
+if(_ovrdspindle_enabled, .ovr = _ovrd_spindle);
+
+; Ziel-Drehzahl in Sollwert umrechnen
+.rpm = _spindlespeed_rpm * .ovr;
+.rpm = max(0, min(.rpm, rpm_max));
+.hsw = round(.rpm / rpm_max * hsw_full);
+
+; Steuerwort
+.stw = 0x047E;
+if(.cmd == 1, .stw = 0x047F);
+if(.cmd == 2, .stw = 0x0C7F);
+if(.cmd == 0, .hsw = 0);
+
+_vfd_rpm_set = .hsw / hsw_full * rpm_max;
+
+_vfd_tick = _vfd_tick + 1;
+.changed = 0;
+if(.stw != _vfd_stw, .changed = 1);
+if(.hsw != _vfd_hsw, .changed = 1);
+if(_vfd_tick >= hb_cycles, .changed = 1);
+if(.changed, exec(.stw, .hsw, '#VFD_Write'));
+
+
+#VFD_Write
+; Schreibt Steuerwort (Register 99) und Sollwert (Register 100) in einem Telegramm (Funktion 16)
+.stw = .arg1;
+.hsw = .arg2;
+
+if(!_vfd_open, exec('#VFD_Open'));
+if(!_vfd_open, exec(0, '#VFD_Comm'));
+.h = 6;
+if(!_vfd_comm, .h = retry_cycles);
+if(!_vfd_open, exec(_vfd_hold = .h, return(-1)));
+
+.stw_hi = floor(.stw / 256);
+.stw_lo = .stw - .stw_hi * 256;
+.hsw_hi = floor(.hsw / 256);
+.hsw_lo = .hsw - .hsw_hi * 256;
+
+.p = array_new();
+array_setdata(.p, 0, slave, 0x10, 0x00, 0x63, 0x00, 0x02, 0x04, .stw_hi, .stw_lo, .hsw_hi, .hsw_lo);
+.crc = array_crc16(.p, 0, -1);
+array_setdata16(.p, -1, .crc);
+
+if(dbg, exec(print('V20 TX:'), array_printdata(.p)));
+serial_writearray(port, .p);
+array_clear(.p);
+serial_readarray(port, .p, rd_timeout);
+if(dbg, exec(print('V20 RX:'), array_printdata(.p)));
+
+; Antwort auf Funktion 16 hat 8 Bytes
+.rc = exec(.p, slave, 0x10, 8, '#VFD_Check');
+array_delete(.p);
+
+if(.rc != 0, exec(0, '#VFD_Comm'));
+if(.rc == 0, exec(1, '#VFD_Comm'));
+.h = 6;
+if(!_vfd_comm, .h = retry_cycles);
+if(.rc != 0, exec(_vfd_ok = 0, _vfd_hold = .h, return(-1)));
+
+_vfd_ok   = 1;
+_vfd_stw  = .stw;
+_vfd_hsw  = .hsw;
+_vfd_tick = 0;
+return(0);
+
+
+#VFD_Check
+; Pruefung der Antwort, wie im PlanetCNC-Relay-Tutorial
+; Rueckgabe: 0 = ok, -1 Laenge, -2 CRC, -3 Adresse, -4 Funktionscode
+.hnd  = .arg1;
+.addr = .arg2;
+.fc   = .arg3;
+.size = .arg4;
+
+if(.size != array_size(.hnd), return(-1));
+
+.crc1 = array_getdata16(.hnd, .size - 2);
+.crc2 = array_crc16(.hnd, 0, .size - 2);
+if(.crc1 != .crc2, return(-2));
+
+if(.addr != array_getdata(.hnd, 0), return(-3));
+if(.fc != array_getdata(.hnd, 1), return(-4));
+
+return(0);
+
+
+#VFD_Poll
+; Liest Zustandswort (Register 109) und Istwert (Register 110).
+; Setzt _vfd_zsw, _vfd_hiw, _vfd_rpm_act und _vfd_fault. Rueckgabe 0 = ok.
+if(!_vfd_open, exec('#VFD_Open'));
+if(!_vfd_open, exec(0, '#VFD_Comm'));
+if(!_vfd_open, return(-1));
+
+.p = array_new();
+array_setdata(.p, 0, slave, 0x03, 0x00, 0x6D, 0x00, 0x02);
+.crc = array_crc16(.p, 0, -1);
+array_setdata16(.p, -1, .crc);
+
+serial_writearray(port, .p);
+array_clear(.p);
+serial_readarray(port, .p, rd_timeout);
+
+; Antwort auf Funktion 3 mit 2 Registern hat 9 Bytes
+.rc = exec(.p, slave, 0x03, 9, '#VFD_Check');
+if(.rc != 0, exec(0, '#VFD_Comm'));
+if(.rc != 0, exec(array_delete(.p), return(-2)));
+exec(1, '#VFD_Comm');
+
+.zsw = array_getdata(.p, 3) * 256 + array_getdata(.p, 4);
+.hiw = array_getdata(.p, 5) * 256 + array_getdata(.p, 6);
+array_delete(.p);
+
+; Istwert ist vorzeichenbehaftet (negativ bei Linkslauf)
+if(.hiw > 32767, .hiw = .hiw - 65536);
+
+_vfd_zsw     = .zsw;
+_vfd_hiw     = .hiw;
+_vfd_rpm_act = .hiw / hsw_full * rpm_max;
+_vfd_fault   = floor(.zsw / 8) - 2 * floor(.zsw / 16);
+return(0);
+
+
+#VFD_ReadFault
+; Liest die letzte Fehlernummer r0947 (Register 40055, Adresse 54) nach _vfd_fcode. Rueckgabe 0 = ok.
+if(!_vfd_open, return(-1));
+
+.p = array_new();
+array_setdata(.p, 0, slave, 0x03, 0x00, 0x36, 0x00, 0x01);
+.crc = array_crc16(.p, 0, -1);
+array_setdata16(.p, -1, .crc);
+
+serial_writearray(port, .p);
+array_clear(.p);
+serial_readarray(port, .p, rd_timeout);
+
+; Antwort auf Funktion 3 mit 1 Register hat 7 Bytes
+.rc = exec(.p, slave, 0x03, 7, '#VFD_Check');
+if(.rc != 0, exec(array_delete(.p), return(-2)));
+
+_vfd_fcode = array_getdata(.p, 3) * 256 + array_getdata(.p, 4);
+array_delete(.p);
+return(0);
+
+
+#VFD_FaultStep
+; Wird nach jeder erfolgreichen Abfrage aus der Ueberwachung aufgerufen.
+; Liest die Fehlernummer und quittiert F72 (Telegrammausfall) automatisch,
+; aber nur bei Stop-Befehl und ohne Not-Halt, damit die Spindel nie von selbst anlaeuft.
+_vfd_acking = 0;
+if(!_vfd_fault, exec(_vfd_fcode = 0, _vfd_ack_n = 0, _vfd_fprint = 0, return()));
+
+if(_vfd_fcode == 0, exec('#VFD_ReadFault'));
+
+; Meldung im MDI einmal pro Fehler, F72 nur wenn er nicht automatisch quittiert wird
+.show = 0;
+if(_vfd_fcode != 0, if(_vfd_fcode != 72, .show = 1));
+if(_vfd_fcode == 72, if(_vfd_cmd != 0, .show = 1));
+if(_vfd_fcode == 72, if(_vfd_ack_n >= ack_max, .show = 1));
+if(.show, if(!_vfd_fprint, exec(_vfd_fprint = 1, print('V20: fault F', _vfd_fcode))));
+
+.go = 0;
+if(_vfd_fcode == 72, if(_vfd_cmd == 0, if(!_hw_estop, if(_vfd_ack_n < ack_max, .go = 1))));
+if(.go, exec(_vfd_ack_n = _vfd_ack_n + 1, _vfd_acking = 1));
+if(.go, exec('#VFD_Ack'));
+
+
+#VFD_Run
+; Ein einziger Aufruf aus M3/M4/M5: exec(1, VFD_Run) = rechts, 2 = links, 0 = Stop
+; Sendet den Befehl und startet die Ueberwachung (VFD_Cmd und VFD_Arm in einem Schritt)
+exec(.arg1, '#VFD_Cmd');
+exec('#VFD_Arm');
+return(0);
+
+
+#VFD_Arm
+; Wird in M3/M4/M5 nach dem Befehl aufgerufen. Meldet den Start und startet die Ueberwachung im Hintergrund.
+_vfd_err = 0;
+if(_vfd_cmd == 0, print('Spindle stop'));
+if(_vfd_cmd == 1, print('Spindle start CW: ', round(_vfd_rpm_set), ' rpm'));
+if(_vfd_cmd == 2, print('Spindle start CCW: ', round(_vfd_rpm_set), ' rpm'));
+
+if(!at_enable, exec(_vfd_ready = 1, return(0)));
+_vfd_ready    = 0;
+_vfd_stable   = 0;
+_vfd_mfail    = 0;
+_vfd_mcount   = 99;
+_vfd_wait_t0  = datetime();
+if(_vfd_cmd == 0, exec(_vfd_wait_mode = 2, _vfd_wait_to = stop_timeout / 1000), exec(_vfd_wait_mode = 1, _vfd_wait_to = at_timeout / 1000));
+return(0);
+
+
+#VFD_Monitor
+; Wird aus dem Loop aufgerufen. Blockiert nur kurz (eine Abfrage) und wartet nie in einer Schleife.
+.waiting = 0;
+if(_vfd_ready == 0, .waiting = 1);
+
+; Bei verlorener Kommunikation nur alle retry_cycles Loops abfragen (nicht waehrend M3/M4/M5 warten)
+if(!_vfd_comm, if(!.waiting, _vfd_pcount = _vfd_pcount + 1));
+if(!_vfd_comm, if(!.waiting, if(_vfd_pcount < retry_cycles, return())));
+_vfd_pcount = 0;
+
+_vfd_mcount = _vfd_mcount + 1;
+if(_vfd_mcount < mon_cycles, return());
+_vfd_mcount = 0;
+
+.rc = exec('#VFD_Poll');
+if(.rc != 0, _vfd_mfail = _vfd_mfail + 1, _vfd_mfail = 0);
+
+; Fehlernummer lesen und F72 quittieren
+if(.rc == 0, exec('#VFD_FaultStep'));
+
+; Leistung und Strom (nur bei laufender Spindel)
+if(load_enable, exec('#VFD_LoadStep'));
+
+if(!.waiting, return());
+
+; ---------- Auswertung der Warteschleife ----------
+if(datetime() - _vfd_wait_t0 > _vfd_wait_to, _vfd_ready = -1);
+if(_vfd_ready == 0, if(_vfd_mfail >= 3, _vfd_ready = -2));
+if(_vfd_ready == 0, if(_hw_estop, _vfd_ready = -3));
+if(_vfd_ready == 0, if(_vfd_fault, if(!_vfd_acking, _vfd_ready = -4)));
+
+if(_vfd_ready == 0, if(.rc == 0, exec('#VFD_Judge')));
+
+.dt = round((datetime() - _vfd_wait_t0) * 10) / 10;
+if(_vfd_ready == 1, if(_vfd_wait_mode == 1, print('Spindle at speed: ', round(abs(_vfd_rpm_act)), ' rpm (', .dt, ' s)')));
+if(_vfd_ready == 1, if(_vfd_wait_mode == 2, print('Spindle stopped (', .dt, ' s)')));
+if(_vfd_ready == -1, if(_vfd_wait_mode == 1, exec(_vfd_err = 1, print('Spindle error: speed not reached after ', .dt, ' s'))));
+if(_vfd_ready == -1, if(_vfd_wait_mode == 2, exec(_vfd_err = 2, print('Spindle error: not stopped after ', .dt, ' s'))));
+if(_vfd_ready == -2, print('Spindle error: no communication'));
+if(_vfd_ready == -3, print('Spindle wait cancelled (E-stop)'));
+
+; Bei Fehler Spindel selbst stoppen (nicht bei Not-Halt). Abbruch und Meldung machen die M-Skripte.
+if(_vfd_ready < 0, if(_vfd_ready != -3, exec(0, '#VFD_Cmd')));
+
+
+#VFD_Judge
+; Prueft, ob die Solldrehzahl (Mode 1) oder der Stillstand (Mode 2) erreicht ist
+.act = abs(_vfd_rpm_act);
+.tgt = _vfd_rpm_set;
+.tol = max(at_tol_rpm, .tgt * at_tol_pct / 100);
+.ok = 0;
+if(_vfd_wait_mode == 1, if(abs(.act - .tgt) <= .tol, .ok = 1));
+if(_vfd_wait_mode == 2, if(.act <= stop_rpm, .ok = 1));
+if(.ok, _vfd_stable = _vfd_stable + 1, _vfd_stable = 0);
+if(_vfd_stable >= at_stable, _vfd_ready = 1);
+
+
+#VFD_WaitCheck
+; Am Ende von M3/M4/M5 aufrufen. Bei Fehler wird die Spindel gestoppt (nicht bei Not-Halt).
+; Das Abbrechen des Programms und die Meldung machen die M-Skripte (msg und M2).
+if(_vfd_ready >= 0, return(0));
+if(_vfd_ready == -3, return(_vfd_ready));
+exec(0, '#VFD_Cmd');
+return(_vfd_ready);
+
+
+#VFD_State
+; Ein gemeinsamer Statustext fuer das State-Fenster
+.act = abs(_vfd_rpm_act);
+.tgt = _vfd_rpm_set;
+.tol = max(at_tol_rpm, .tgt * at_tol_pct / 100);
+
+.run = 0;
+if(_vfd_cmd != 0, if(.tgt >= 1, .run = 1));
+
+.t = 'Ready';
+if(.run == 0, if(.act > stop_rpm, .t = 'Decelerating'));
+if(.run == 1, .t = 'Accelerating');
+if(.run == 1, if(abs(.act - .tgt) <= .tol, .t = 'Running'));
+if(.run == 1, if(.act > .tgt + .tol, .t = 'Decelerating'));
+
+if(_vfd_err == 1, .t = 'ERROR NOT AT SPEED');
+if(_vfd_err == 2, .t = 'ERROR NOT STOPPED');
+
+if(_vfd_fault, .t = 'FAULT (SEE MDI)');
+if(_vfd_fault, if(_vfd_fcode == 1, .t = 'FAULT F1 OVERCURRENT'));
+if(_vfd_fault, if(_vfd_fcode == 2, .t = 'FAULT F2 OVERVOLTAGE'));
+if(_vfd_fault, if(_vfd_fcode == 3, .t = 'FAULT F3 UNDERVOLTAGE'));
+if(_vfd_fault, if(_vfd_fcode == 4, .t = 'FAULT F4 DRIVE OVERTEMP'));
+if(_vfd_fault, if(_vfd_fcode == 5, .t = 'FAULT F5 DRIVE I2T'));
+if(_vfd_fault, if(_vfd_fcode == 11, .t = 'FAULT F11 MOTOR OVERTEMP'));
+if(_vfd_fault, if(_vfd_fcode == 72, .t = 'FAULT F72 COMM TIMEOUT'));
+
+if(!_vfd_comm, .t = 'NO COMM');
+_vfd_state_txt = .t;
+
+; Aktives Koordinatensystem als Text (G54 bis G59.3, darueber G54.1 Pn)
+.n = _coordsys - wcs_first + 1;
+.w = 'G54.1 P';
+if(.n == 1, .w = 'G54');
+if(.n == 2, .w = 'G55');
+if(.n == 3, .w = 'G56');
+if(.n == 4, .w = 'G57');
+if(.n == 5, .w = 'G58');
+if(.n == 6, .w = 'G59');
+if(.n == 7, .w = 'G59.1');
+if(.n == 8, .w = 'G59.2');
+if(.n == 9, .w = 'G59.3');
+_vfd_wcs_txt = .w;
+
+
+#VFD_LoadStep
+_vfd_lcount = _vfd_lcount + 1;
+if(_vfd_lcount < load_cycles, return());
+_vfd_lcount = 0;
+if(_vfd_cmd == 0, exec(_vfd_pwr_kw = 0, _vfd_pwr_w = 0, _vfd_pwr_mech_kw = 0, _vfd_cur_a = 0, _vfd_load_pct = 0, return()));
+exec('#VFD_ReadPower');
+
+
+#VFD_ReadPower
+; Liest in einem Telegramm die Register 25 bis 32 (Strom, Drehmoment, Leistung, kWh, Zwischenkreis, Referenz,
+; Nennleistung, Ausgangsspannung). Rueckgabe 0 = ok.
+if(!_vfd_open, exec('#VFD_Open'));
+if(!_vfd_open, exec(0, '#VFD_Comm'));
+if(!_vfd_open, return(-1));
+
+.p = array_new();
+array_setdata(.p, 0, slave, 0x03, 0x00, 0x19, 0x00, 0x08);
+.crc = array_crc16(.p, 0, -1);
+array_setdata16(.p, -1, .crc);
+
+serial_writearray(port, .p);
+array_clear(.p);
+serial_readarray(port, .p, rd_timeout);
+
+; Antwort auf Funktion 3 mit 8 Registern hat 21 Bytes
+.rc = exec(.p, slave, 0x03, 21, '#VFD_Check');
+if(.rc != 0, exec(0, '#VFD_Comm'));
+if(.rc != 0, exec(array_delete(.p), return(-2)));
+exec(1, '#VFD_Comm');
+
+.cur  = (array_getdata(.p, 3)  * 256 + array_getdata(.p, 4))  / 100;
+.pmec = (array_getdata(.p, 7)  * 256 + array_getdata(.p, 8))  / 100;
+.volt =  array_getdata(.p, 17) * 256 + array_getdata(.p, 18);
+array_delete(.p);
+
+_vfd_cur_a       = .cur;
+_vfd_volt        = .volt;
+_vfd_pwr_mech_kw = .pmec;
+.sch = 1.7320508 * .volt * .cur / 1000;
+if(load_mode == 1, _vfd_pwr_kw = .sch, _vfd_pwr_kw = .pmec);
+_vfd_load_pct = round(_vfd_pwr_kw / pwr_nom * 100);
+_vfd_pwr_w    = round(_vfd_pwr_kw * 1000);
+return(0);
+
+
+#VFD_LoadPrint
+; Testfunktion: Leistung lesen und als Textbalken ausgeben
+; Aufruf im MDI:  =exec(VFD_LoadPrint)
+.rc = exec('#VFD_ReadPower');
+if(.rc != 0, exec(print('V20 Leistung: Fehler, Code ', .rc), return(-1)));
+.n = round(min(max(_vfd_load_pct, 0), 100) / 100 * bar_len);
+print('(', str("/", .n), str(".", bar_len - .n), ') ', _vfd_load_pct, ' Prozent   ', round(_vfd_pwr_kw * 100) / 100, ' kW   Strom ', _vfd_cur_a, ' A   Spannung ', _vfd_volt, ' V   Welle ', _vfd_pwr_mech_kw, ' kW');
+return(0);
+
+
+#VFD_PollTest
+; Testfunktion: Istdrehzahl lesen und die Dauer der Abfrage messen
+; Aufruf im MDI:  =exec(VFD_PollTest)
+.t0 = datetime();
+.rc = exec('#VFD_Poll');
+.dt = (datetime() - .t0) * 1000;
+print('Poll: Code ', .rc, '   ZSW ', _vfd_zsw, '   Ist ', round(_vfd_rpm_act), ' 1/min   Dauer ', round(.dt), ' ms');
+
+
+#VFD_Status
+; Liest Zustandswort (Register 109) und Istwert (Register 110). Aendert nichts am V20.
+; Aufruf im MDI:  =exec(VFD_Status)
+if(!_vfd_open, exec('#VFD_Open'));
+
+.p = array_new();
+array_setdata(.p, 0, slave, 0x03, 0x00, 0x6D, 0x00, 0x02);
+.crc = array_crc16(.p, 0, -1);
+array_setdata16(.p, -1, .crc);
+
+serial_writearray(port, .p);
+array_clear(.p);
+serial_readarray(port, .p, rd_timeout);
+print('V20 RX:');
+array_printdata(.p);
+
+; Antwort auf Funktion 3 mit 2 Registern hat 9 Bytes
+.rc = exec(.p, slave, 0x03, 9, '#VFD_Check');
+if(.rc != 0, exec(print('V20 Status: Fehler, Code ', .rc), array_delete(.p), return(-1)));
+
+.zsw = array_getdata(.p, 3) * 256 + array_getdata(.p, 4);
+.hiw = array_getdata(.p, 5) * 256 + array_getdata(.p, 6);
+array_delete(.p);
+
+.b0 = .zsw - 2 * floor(.zsw / 2);
+.b2 = floor(.zsw / 4) - 2 * floor(.zsw / 8);
+.b3 = floor(.zsw / 8) - 2 * floor(.zsw / 16);
+.b8 = floor(.zsw / 256) - 2 * floor(.zsw / 512);
+
+print('ZSW = ', .zsw, '  (Bit0 bereit = ', .b0, ', Bit2 laeuft = ', .b2, ', Bit3 Fehler = ', .b3, ', Bit8 Soll erreicht = ', .b8, ')');
+print('HIW = ', .hiw, '  entspricht ', .hiw / hsw_full * rpm_max, ' 1/min');
+return(0);
+
+
+#VFD_Ack
+; Fehler am V20 quittieren (z. B. nach F72). Wird bei F72 automatisch aufgerufen.
+; Aufruf im MDI:  =exec(VFD_Ack)
+exec(0x04FE, 0, '#VFD_Write');
+exec(0x047E, 0, '#VFD_Write');
+_vfd_stw = -1;
