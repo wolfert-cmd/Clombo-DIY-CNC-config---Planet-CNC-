@@ -1,0 +1,11 @@
+cmd: "Machine.Coordinate_System.Select.1" "G54" updown="_coordsys == 1" update="true" tooltip="Work coordinate system G54"
+cmd: "Machine.Coordinate_System.Select.2" "G55" updown="_coordsys == 2" update="true" tooltip="Work coordinate system G55"
+cmd: "Machine.Coordinate_System.Select.3" "G56" updown="_coordsys == 3" update="true" tooltip="Work coordinate system G56"
+cmd: "Machine.Coordinate_System.Select.4" "G57" updown="_coordsys == 4" update="true" tooltip="Work coordinate system G57"
+cmd: "Machine.Coordinate_System.Select.5" "G58" updown="_coordsys == 5" update="true" tooltip="Work coordinate system G58"
+cmd: "Machine.Coordinate_System.Select.6" "G59" updown="_coordsys == 6" update="true" tooltip="Work coordinate system G59"
+---
+cmd: "Machine.Measure.Protrusion" "" image="Icons/clb_protrusion.svg" imagechange="true" stroke=1.1 tooltip="Measure protrusion (center of boss)"
+cmd: "Machine.Measure.Hole" "" image="Icons/clb_hole.svg" imagechange="true" stroke=1.1 tooltip="Measure hole (center of bore)"
+cmd: "Machine.Measure.Outside_Corner" "" image="Icons/clb_outcorner.svg" imagechange="true" stroke=1.1 tooltip="Measure outside corner"
+cmd: "Machine.Coordinate_System.Measure_Height" "" image="Icons/clb_height.svg" imagechange="true" stroke=1.1 tooltip="Coordinate system: measure height (Z)"

@@ -1,0 +1,23 @@
+cmd: "Machine.Emergency_Stop" "" image="Icons/clb_estop.svg" updown="_hw_estop == 1" updatefast="true" tooltip="Emergency stop"
+---
+cmd: "File.Open_..." "" image="Icons/clb_open.svg" imagechange="true" stroke=1.1 tooltip="Open G-code file"
+---
+cmd: "Machine.Start" "" image="Icons/clb_start.svg" imagechange="true" stroke=1.1 tooltip="Start program"
+cmd: "Machine.Stop" "" image="Icons/clb_stop.svg" imagechange="true" stroke=1.1 tooltip="Stop program"
+cmd: "Machine.Pause" "" image="Icons/clb_pause.svg" imagechange="true" stroke=1.1 updown="_hw_pause" update="true" tooltip="Pause program"
+---
+cmd: "View.Top_View" "" image="Icons/clb_view_top.svg" imagechange="true" stroke=1.1 tooltip="Top view"
+cmd: "View.Side_View" "" image="Icons/clb_view_side.svg" imagechange="true" stroke=1.1 tooltip="Side view"
+cmd: "View.Front_View" "" image="Icons/clb_view_front.svg" imagechange="true" stroke=1.1 tooltip="Front view"
+cmd: "View.Perspective_View" "" image="Icons/clb_view_iso.svg" imagechange="true" stroke=1.1 tooltip="Iso view"
+---
+expr: "if(_mist == 7, start_code('M9'), start_code('M7'))" "" image="Icons/clb_mist.svg" imagechange="true" stroke=1.1 updown="_mist == 7" updatefast="true" tooltip="Mist coolant on (M7) / off (M9)"
+expr: "if(_flood == 8, start_code('M9'), start_code('M8'))" "" image="Icons/clb_flood.svg" imagechange="true" stroke=1.1 updown="_flood == 8" updatefast="true" tooltip="Flood coolant on (M8) / off (M9)"
+expr: "if(_extout1 & 64, _extout1 = _extout1 & ~64, _extout1 = _extout1 | 64)" "" image="Icons/clb_air.svg" imagechange="true" stroke=1.1 updown="_extout1 & 64" updatefast="true" tooltip="Air blast on/off (ExtOut 7)"
+---
+cmd: "Machine.Home" "" image="Icons/clb_home.svg" imagechange="true" stroke=1.1 tooltip="Home all axes"
+cmd: "Machine.Measure.Gantry_Square" "" image="Icons/clb_gantry.svg" imagechange="true" stroke=1.1 tooltip="Measure gantry square"
+cmd: "Machine.Move.To_G30" "G30" tooltip="Move to G30 position"
+cmd: "Machine.User_Commands.UserCommand_1" "TC POS" tooltip="Move to tool change position"
+cmd: "Machine.User_Commands.UserCommand_2" "" image="Icons/clb_toolchange.svg" imagechange="true" stroke=1.1 tooltip="Tool change: enter tool number, runs M6"
+cmd: "Machine.User_Commands.UserCommand_3" "" image="Icons/clb_warmup.svg" imagechange="true" stroke=1.1 tooltip="Spindle warmup (3 stages)"
