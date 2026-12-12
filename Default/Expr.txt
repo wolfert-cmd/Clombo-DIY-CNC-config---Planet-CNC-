@@ -1,7 +1,0 @@
-
-if(_hw_input|7 == 1, _extout1|8 = 1);
-if(_hw_input|7 == 1, _extout1|7 = 1);
-
-
-if(_hw_input|7 == 0, _extout1|8 = 0);
-if(_hw_input|7 == 0, _extout1|7 = 0);
